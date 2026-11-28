@@ -1,6 +1,14 @@
 
-from fastapi import FastAPI
+import httpx
+
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, HttpUrl, field_validator
+
+from github_service import (
+    get_repository_info,
+    get_repository_tree,
+    get_multiple_file_contents
+)
 
 app = FastAPI(
     title="CodeScribe AI",
@@ -15,11 +23,9 @@ class RepositoryRequest(BaseModel):
     @field_validator("repo_url")
     @classmethod
     def validate_github_repository(cls, url):
-        # Check that the domain is GitHub
         if url.host != "github.com":
             raise ValueError("Only GitHub repository URLs are accepted")
 
-        # Extract username and repository name
         parts = url.path.strip("/").split("/")
 
         if len(parts) != 2 or not all(parts):
@@ -40,14 +46,89 @@ def home():
 
 @app.get("/health")
 def health_check():
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
+
 
 
 @app.post("/analyze")
 def analyze_repository(request: RepositoryRequest):
-    return {
-        "message": "Repository URL received successfully!",
-        "repo_url": str(request.repo_url)
-    }
+
+    # Extract owner and repository name from the URL
+    parts = request.repo_url.path.strip("/").split("/")
+
+    owner = parts[0]
+    repo = parts[1].removesuffix(".git")
+
+    try:
+        # 1. Fetch repository metadata
+        repository_data = get_repository_info(owner, repo)
+
+        # Use GitHub's canonical repository name
+        canonical_owner, canonical_repo = (
+            repository_data["full_name"].split("/", 1)
+        )
+
+        # Get the actual default branch
+        default_branch = repository_data["default_branch"]
+
+        # 2. Retrieve and filter repository file tree
+        tree_data = get_repository_tree(
+            canonical_owner,
+            canonical_repo,
+            default_branch
+        )
+
+        # 3. Download selected file contents
+        retrieved_files = get_multiple_file_contents(
+            canonical_owner,
+            canonical_repo,
+            tree_data["filtered_files"],
+            max_files=20
+        )
+
+        # Return repository analysis summary
+        return {
+            "message": "Repository retrieved successfully!",
+
+            "repository": repository_data,
+
+            "file_analysis": {
+                "total_entries": tree_data["total_entries"],
+                "filtered_files": tree_data["filtered_count"],
+                "retrieved_files": len(retrieved_files),
+                "tree_truncated": tree_data["truncated"],
+
+                "files": [
+                    {
+                        "path": file["path"],
+                        "size": file["size"]
+                    }
+                    for file in retrieved_files
+                ]
+            }
+        }
+
+    except httpx.HTTPStatusError as error:
+
+        if error.response.status_code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail="GitHub repository not found"
+            )
+
+        if error.response.status_code == 403:
+            raise HTTPException(
+                status_code=429,
+                detail="GitHub API rate limit reached. Try again later."
+            )
+
+        raise HTTPException(
+            status_code=502,
+            detail="GitHub returned an unsuccessful response"
+        )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to connect to GitHub. Try again later."
+        )
