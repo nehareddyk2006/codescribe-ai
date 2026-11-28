@@ -1,8 +1,7 @@
 
 from fastapi import FastAPI
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, HttpUrl, field_validator
 
-# Create our FastAPI application
 app = FastAPI(
     title="CodeScribe AI",
     description="An AI-powered codebase documentation assistant",
@@ -10,12 +9,27 @@ app = FastAPI(
 )
 
 
-# Define the structure of incoming repository requests
 class RepositoryRequest(BaseModel):
     repo_url: HttpUrl
 
+    @field_validator("repo_url")
+    @classmethod
+    def validate_github_repository(cls, url):
+        # Check that the domain is GitHub
+        if url.host != "github.com":
+            raise ValueError("Only GitHub repository URLs are accepted")
 
-# First endpoint: Check whether our backend is running
+        # Extract username and repository name
+        parts = url.path.strip("/").split("/")
+
+        if len(parts) != 2 or not all(parts):
+            raise ValueError(
+                "URL must contain a GitHub username and repository name"
+            )
+
+        return url
+
+
 @app.get("/")
 def home():
     return {
@@ -24,7 +38,6 @@ def home():
     }
 
 
-# Second endpoint: Health check
 @app.get("/health")
 def health_check():
     return {
@@ -32,7 +45,6 @@ def health_check():
     }
 
 
-# Third endpoint: Accept a GitHub repository URL
 @app.post("/analyze")
 def analyze_repository(request: RepositoryRequest):
     return {
