@@ -1,5 +1,5 @@
 from code_parser import analyze_source_file
-
+import re
 
 def analyze_repository_structure(files):
     """
@@ -19,6 +19,24 @@ def analyze_repository_structure(files):
         content = file["content"]
 
         result = analyze_source_file(path, content)
+        if result.get("parse_status") not in (None, "complete"):
+            print(f"\nFILE WITH PARSING ISSUES: {path}")
+            print("STATUS:", result.get("parse_status"))
+
+            for error in result.get("parse_errors", []):
+                print("ERROR:", error)
+
+                match = re.search(r"\((\d+):(\d+)\)", error)
+
+                if match:
+                    line_number = int(match.group(1))
+                    lines = content.splitlines()
+
+                    start = max(0, line_number - 3)
+                    end = min(len(lines), line_number + 2)
+
+                    for index in range(start, end):
+                        print(f"{index + 1}: {lines[index]}")
 
         analyzed_files.append({
             "path": path,

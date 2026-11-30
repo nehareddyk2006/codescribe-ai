@@ -1,25 +1,51 @@
-
-import { parse } from "@babel/parser";
+import { parse } from "hermes-parser";
 
 let input = "";
 
 for await (const chunk of process.stdin) {
     input += chunk;
 }
-let detectedLanguage = "Unknown";
-try {
-    const { source, language } = JSON.parse(input);
-    detectedLanguage = language;
 
-    const plugins =
-        language === "TypeScript"
-            ? ["typescript", "jsx"]
-            : ["flow", "jsx"];
+function getName(node) {
+    if (!node) return "anonymous";
 
+    if (node.type === "Identifier") {
+        return node.name;
+    }
+
+    if (node.type === "PrivateName") {
+        return node.id?.name || "private";
+    }
+
+    return "anonymous";
+}
+
+function getParameters(params = []) {
+    return params.map((param) => {
+        if (param.type === "Identifier") {
+            return param.name;
+        }
+
+        if (param.type === "RestElement") {
+            return "..." + getName(param.argument);
+        }
+
+        if (param.type === "AssignmentPattern") {
+            return getName(param.left);
+        }
+
+        if (param.type === "ObjectPattern") return "{...}";
+        if (param.type === "ArrayPattern") return "[...]";
+
+        return "unknown";
+    });
+}
+
+function analyze(source, language) {
     const ast = parse(source, {
         sourceType: "unambiguous",
-        plugins,
-        errorRecovery: true
+        flow: "all",
+        enableExperimentalComponentSyntax: true
     });
 
     const classes = [];
@@ -27,190 +53,157 @@ try {
     const interfaces = [];
     const imports = [];
 
-    function getName(node) {
-        if (!node) return null;
-
-        if (node.type === "Identifier") {
-            return node.name;
-        }
-
-        if (node.type === "PrivateName") {
-            return `#${node.id.name}`;
-        }
-
-        if (node.name) return node.name;
-        if (node.value !== undefined) return String(node.value);
-
-        return null;
-    }
-
-    function getParameters(params) {
-        return params.map(param => {
-            if (param.type === "Identifier") {
-                return param.name;
-            }
-
-            if (param.type === "AssignmentPattern") {
-                return getName(param.left) || "parameter";
-            }
-
-            if (param.type === "RestElement") {
-                return "..." + (getName(param.argument) || "parameter");
-            }
-
-            return source.slice(param.start, param.end);
-        });
-    }
-
-    function addFunction(name, node, currentClass = null) {
-        if (!name) return;
-
+    function addFunction(name, params, line, className = null) {
         functions.push({
             name,
-            parameters: getParameters(node.params || []),
-            class: currentClass,
-            line: node.loc?.start.line ?? null
+            parameters: getParameters(params),
+            class: className,
+            line: line || null
         });
     }
 
-    function visit(node, currentClass = null) {
+    function visit(node, className = null) {
         if (!node || typeof node !== "object") return;
 
-        if (Array.isArray(node)) {
-            for (const child of node) {
-                visit(child, currentClass);
+        if (node.type === "ImportDeclaration") {
+            imports.push({
+                source: node.source?.value || "",
+                names: (node.specifiers || []).map(
+                    (specifier) => getName(
+                        specifier.local || specifier.imported
+                    )
+                )
+            });
+            return;
+        }
+
+        if (
+            node.type === "ClassDeclaration" ||
+            node.type === "ClassExpression"
+        ) {
+            const name = getName(node.id);
+            const methods = node.body?.body || [];
+
+            classes.push({
+                name,
+                methods: methods
+                    .filter((item) => item.type === "MethodDefinition")
+                    .map((item) => getName(item.key))
+            });
+
+            for (const method of methods) {
+                visit(method, name);
             }
             return;
         }
 
-        switch (node.type) {
-            case "ClassDeclaration":
-            case "ClassExpression": {
-                const name =
-                    getName(node.id) ||
-                    "AnonymousClass";
-
-                classes.push({
-                    name,
-                    line: node.loc?.start.line ?? null
-                });
-
-                visit(node.body, name);
-                return;
-            }
-
-            case "FunctionDeclaration": {
-                addFunction(getName(node.id), node);
-                visit(node.body, null);
-                return;
-            }
-
-            case "ClassMethod":
-            case "ClassPrivateMethod":
-            case "ObjectMethod": {
+        if (node.type === "MethodDefinition") {
+            if (node.value) {
                 addFunction(
                     getName(node.key),
-                    node,
-                    node.type === "ObjectMethod" ? null : currentClass
+                    node.value.params,
+                    node.loc?.start?.line,
+                    className
+                );
+                visit(node.value.body, className);
+            }
+            return;
+        }
+
+        if (node.type === "FunctionDeclaration") {
+            addFunction(
+                getName(node.id),
+                node.params,
+                node.loc?.start?.line,
+                className
+            );
+
+            visit(node.body, className);
+            return;
+        }
+
+        if (
+            node.type === "ArrowFunctionExpression" ||
+            node.type === "FunctionExpression"
+        ) {
+            addFunction(
+                "anonymous",
+                node.params,
+                node.loc?.start?.line,
+                className
+            );
+
+            visit(node.body, className);
+            return;
+        }
+
+        if (node.type === "VariableDeclarator") {
+            const init = node.init;
+
+            if (
+                init?.type === "ArrowFunctionExpression" ||
+                init?.type === "FunctionExpression"
+            ) {
+                addFunction(
+                    getName(node.id),
+                    init.params,
+                    init.loc?.start?.line,
+                    className
                 );
 
-                visit(node.body, null);
-                return;
+                visit(init.body, className);
+            } else {
+                visit(init, className);
             }
+            return;
+        }
 
-            case "VariableDeclarator": {
-                const init = node.init;
-
-                if (
-                    init &&
-                    ["ArrowFunctionExpression", "FunctionExpression"].includes(init.type)
-                ) {
-                    addFunction(getName(node.id), init);
-                    visit(init.body, null);
-                } else {
-                    visit(init, currentClass);
-                }
-
-                return;
-            }
-
-            case "AssignmentExpression": {
-                const right = node.right;
-
-                if (
-                    right &&
-                    ["ArrowFunctionExpression", "FunctionExpression"].includes(right.type) &&
-                    node.left.type === "Identifier"
-                ) {
-                    addFunction(node.left.name, right);
-                    visit(right.body, null);
-                } else {
-                    visit(right, currentClass);
-                }
-
-                visit(node.left, currentClass);
-                return;
-            }
-
-            case "InterfaceDeclaration":
-            case "TSInterfaceDeclaration": {
-                const name = getName(node.id);
-
-                if (name) {
-                    interfaces.push(name);
-                }
-
-                break;
-            }
-
-            case "ImportDeclaration": {
-                imports.push(source.slice(node.start, node.end));
-                return;
-            }
+        if (node.type === "InterfaceDeclaration") {
+            interfaces.push({
+                name: getName(node.id)
+            });
         }
 
         for (const [key, value] of Object.entries(node)) {
-            if (
-                [
-                    "loc",
-                    "start",
-                    "end",
-                    "extra",
-                    "comments",
-                    "leadingComments",
-                    "trailingComments",
-                    "innerComments",
-                    "tokens",
-                    "errors"
-                ].includes(key)
-            ) {
-                continue;
-            }
+            if (["loc", "tokens", "comments"].includes(key)) continue;
 
-            if (value && typeof value === "object") {
-                visit(value, currentClass);
+            if (Array.isArray(value)) {
+                for (const child of value) {
+                    if (child && typeof child === "object") {
+                        visit(child, className);
+                    }
+                }
+            } else if (value && typeof value === "object") {
+                visit(value, className);
             }
         }
     }
 
-    visit(ast.program);
+    for (const node of ast.body || []) {
+        visit(node);
+    }
 
-    const hasSyntaxErrors = ast.errors.length > 0;
-
-    console.log(JSON.stringify({
+    return {
         language,
         classes,
         functions,
         interfaces,
         imports,
-        has_syntax_errors: hasSyntaxErrors,
-        parse_status: hasSyntaxErrors ? "partial" : "complete",
-        parse_errors: ast.errors.map(error => error.message)
-    }));
+        has_syntax_errors: false,
+        parse_status: "complete",
+        parse_errors: []
+    };
+}
 
+try {
+    const { source, language } = JSON.parse(input);
+
+    const result = analyze(source, language);
+
+    process.stdout.write(JSON.stringify(result));
 } catch (error) {
-    console.log(JSON.stringify({
-        language: detectedLanguage,
+    process.stdout.write(JSON.stringify({
+        language: "JavaScript",
         classes: [],
         functions: [],
         interfaces: [],
