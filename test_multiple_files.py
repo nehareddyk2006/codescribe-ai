@@ -15,7 +15,7 @@ files = get_multiple_file_contents(
     owner,
     repo,
     tree["filtered_files"],
-    max_files=5
+    max_files=20
 )
 
 # Step 3: Display results

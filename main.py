@@ -1,6 +1,6 @@
 
 import httpx
-
+from repository_analyzer import analyze_repository_structure
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, HttpUrl, field_validator
 
@@ -85,19 +85,18 @@ def analyze_repository(request: RepositoryRequest):
             tree_data["filtered_files"],
             max_files=20
         )
+        # 4. Analyze the retrieved source code
+        code_structure = analyze_repository_structure(retrieved_files)
 
-        # Return repository analysis summary
+        # 5. Return repository analysis
         return {
-            "message": "Repository retrieved successfully!",
-
+            "message": "Repository analyzed successfully!",
             "repository": repository_data,
-
             "file_analysis": {
                 "total_entries": tree_data["total_entries"],
                 "filtered_files": tree_data["filtered_count"],
                 "retrieved_files": len(retrieved_files),
                 "tree_truncated": tree_data["truncated"],
-
                 "files": [
                     {
                         "path": file["path"],
@@ -105,7 +104,8 @@ def analyze_repository(request: RepositoryRequest):
                     }
                     for file in retrieved_files
                 ]
-            }
+            },
+            "code_structure": code_structure
         }
 
     except httpx.HTTPStatusError as error:

@@ -31,6 +31,12 @@ ALLOWED_EXTENSIONS = {
     ".sql"
 }
 
+CODE_EXTENSIONS = {
+    ".py", ".js", ".jsx", ".ts", ".tsx",
+    ".java", ".go", ".rs", ".c", ".cpp",
+    ".h", ".cs", ".php", ".rb"
+}
+
 IGNORED_DIRECTORIES = {
     ".git",
     ".claude",
@@ -64,6 +70,30 @@ IMPORTANT_FILENAMES = {
     "tsconfig.json"
 }
 
+CONFIG_FILE_PREFIXES = (
+    ".eslintrc",
+    ".prettierrc",
+    ".babelrc",
+    "babel.config",
+    "webpack.config",
+    "vite.config",
+    "jest.config",
+    "rollup.config"
+)
+
+TEST_DIRECTORIES = {
+    "test", "tests", "__tests__",
+    "fixture", "fixtures",
+    "example", "examples",
+    "benchmark", "benchmarks"
+}
+CORE_PACKAGES = {
+    "react",
+    "react-dom",
+    "react-reconciler",
+    "scheduler",
+    "shared"
+}
 
 # --------------------------------------------------
 # 1. FETCH REPOSITORY METADATA
@@ -147,10 +177,6 @@ def get_repository_tree(owner: str, repo: str, branch: str = "main"):
         "filtered_count": len(filtered_files),
         "truncated": data["truncated"]
     }
-
-import base64
-
-
 def get_file_content(owner: str, repo: str, path: str):
 
     url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}"
@@ -211,23 +237,82 @@ def get_multiple_file_contents(
         "server.ts",
     }
 
+    
     def file_priority(file):
         path = file["path"]
         filename = path.split("/")[-1]
+        path_parts = path.lower().split("/")
+        extension = "." + filename.split(".")[-1] if "." in filename else ""
 
-        if filename in configuration_files:
+        is_root_file = len(path_parts) == 1
+
+        # Detect project and tooling configuration files separately
+        is_tooling_config = filename.startswith(CONFIG_FILE_PREFIXES)
+        is_config = filename in configuration_files and not is_tooling_config
+
+        # Detect tests and fixtures
+        is_test = (
+            any(part in TEST_DIRECTORIES for part in path_parts)
+            or any("testing" in part for part in path_parts)
+            or ".test." in filename.lower()
+            or ".spec." in filename.lower()
+            or filename.lower().startswith("test_")
+        )
+
+        # Detect scripts
+        is_script = "scripts" in path_parts
+        is_core_package = (
+            len(path_parts) > 2
+            and path_parts[0] == "packages"
+            and path_parts[1] in CORE_PACKAGES
+        )
+        is_core_implementation = (
+            is_core_package
+            and any(part in {"src", "lib"} for part in path_parts)
+        )
+        is_type_definition = (
+            "flow-typed" in path_parts
+            or filename.endswith(".d.ts")
+        )
+
+        if is_root_file and is_config:
             category = 0
-        elif filename in entrypoint_files:
+        elif is_root_file and filename in entrypoint_files:
             category = 1
-        elif filename in IMPORTANT_FILENAMES:
-            category = 3
-        elif any(
-            filename.endswith(ext)
-            for ext in ALLOWED_EXTENSIONS
+        elif (
+            is_core_implementation
+            and extension in CODE_EXTENSIONS
+            and not is_test
+            and not is_config
         ):
             category = 2
-        else:
+        elif (
+            is_core_package
+            and extension in CODE_EXTENSIONS
+            and not is_test
+            and not is_config
+        ):
+            category = 3
+        elif (
+            extension in CODE_EXTENSIONS
+            and not is_test
+            and not is_config
+            and not is_script
+            and not is_type_definition
+        ):
             category = 4
+        elif filename in entrypoint_files and not is_test:
+            category = 5
+        elif is_config or is_tooling_config:
+            category = 6
+        elif filename in IMPORTANT_FILENAMES:
+            category = 7
+        elif is_script:
+            category = 8
+        elif is_test or is_type_definition:
+            category = 9
+        else:
+            category = 10
 
         return (category, path.count("/"), path)
 
