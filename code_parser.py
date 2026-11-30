@@ -2,7 +2,37 @@ from tree_sitter_language_pack import get_parser
 from pathlib import Path
 import json
 import subprocess
-from pathlib import Path
+
+
+SOURCE_CODE_EXTENSIONS = {
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"
+}
+TEST_PATH_PARTS = {
+    "test", "tests", "__tests__", "fixture", "fixtures", "example",
+    "examples", "benchmark", "benchmarks", "__fixtures__",
+    "snapshot", "snapshots", "__snapshots__"
+}
+GENERATED_PATH_PARTS = {"generated", "__generated__", "gen"}
+
+
+def is_analyzable_source(path):
+    """Return whether a path is supported application source, not a fixture."""
+    normalized = path.replace("\\", "/").lower()
+    parts = normalized.split("/")
+    filename = parts[-1]
+    return (
+        Path(filename).suffix in SOURCE_CODE_EXTENSIONS
+        and not any(part in TEST_PATH_PARTS or "testing" in part for part in parts)
+        and not any(part in GENERATED_PATH_PARTS for part in parts)
+        and ".test." not in filename
+        and ".spec." not in filename
+        and ".generated." not in filename
+        and not filename.startswith("test_")
+        and not filename.endswith((".snap", ".snapshot", ".min.js", ".min.css"))
+        and filename not in {"setup.py", "conftest.py"}
+    )
+
+
 # Create a parser specifically for Python
 parser = get_parser("python")
 
@@ -28,6 +58,17 @@ def parse_python_code(source_code):
     classes = []
     functions = []
     imports = []
+    interfaces = []
+    parse_errors = []
+
+    def collect_parse_errors(node):
+        if node.is_error or node.is_missing:
+            parse_errors.append(
+                f"{node.type} at "
+                f"({node.start_point.row + 1}:{node.start_point.column + 1})"
+            )
+        for child in node.children:
+            collect_parse_errors(child)
 
     def get_node_text(node):
         return source_bytes[node.start_byte:node.end_byte].decode("utf-8")
@@ -127,11 +168,18 @@ def parse_python_code(source_code):
             walk(child, current_class=current_class)
 
     walk(root_node)
+    if root_node.has_error:
+        collect_parse_errors(root_node)
 
     return {
+        "language": "Python",
         "classes": classes,
         "functions": functions,
-        "imports": imports
+        "imports": imports,
+        "interfaces": interfaces,
+        "has_syntax_errors": root_node.has_error,
+        "parse_status": "partial" if root_node.has_error else "complete",
+        "parse_errors": parse_errors,
     }
 
 def parse_javascript_code_with_parser(source_code, language="JavaScript"):

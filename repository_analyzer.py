@@ -1,5 +1,5 @@
 from code_parser import analyze_source_file
-import re
+from code_parser import is_analyzable_source
 
 def analyze_repository_structure(files):
     """
@@ -14,30 +14,13 @@ def analyze_repository_structure(files):
     total_interfaces = 0
 
     for file in files:
-
         path = file["path"]
+        if not is_analyzable_source(path):
+            continue
+
         content = file["content"]
 
         result = analyze_source_file(path, content)
-        if result.get("parse_status") not in (None, "complete"):
-            print(f"\nFILE WITH PARSING ISSUES: {path}")
-            print("STATUS:", result.get("parse_status"))
-
-            for error in result.get("parse_errors", []):
-                print("ERROR:", error)
-
-                match = re.search(r"\((\d+):(\d+)\)", error)
-
-                if match:
-                    line_number = int(match.group(1))
-                    lines = content.splitlines()
-
-                    start = max(0, line_number - 3)
-                    end = min(len(lines), line_number + 2)
-
-                    for index in range(start, end):
-                        print(f"{index + 1}: {lines[index]}")
-
         analyzed_files.append({
             "path": path,
             "language": result["language"],
@@ -47,6 +30,7 @@ def analyze_repository_structure(files):
             "interfaces": result.get("interfaces", []),
             "parse_status": result.get("parse_status", "complete"),
             "has_syntax_errors": result.get("has_syntax_errors", False),
+            "parse_errors": result.get("parse_errors", []),
         })
 
         total_classes += len(result["classes"])

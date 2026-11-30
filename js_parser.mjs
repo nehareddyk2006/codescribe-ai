@@ -110,6 +110,24 @@ function analyze(source, language) {
             return;
         }
 
+        if (
+            node.type === "Property" &&
+            node.value &&
+            (
+                node.value.type === "ArrowFunctionExpression" ||
+                node.value.type === "FunctionExpression"
+            )
+        ) {
+            addFunction(
+                getName(node.key),
+                node.value.params,
+                node.value.loc?.start?.line,
+                className
+            );
+            visit(node.value.body, className);
+            return;
+        }
+
         if (node.type === "FunctionDeclaration") {
             addFunction(
                 getName(node.id),
@@ -195,15 +213,18 @@ function analyze(source, language) {
     };
 }
 
+let inputLanguage = "JavaScript";
+
 try {
     const { source, language } = JSON.parse(input);
+    inputLanguage = language || inputLanguage;
 
-    const result = analyze(source, language);
+    const result = analyze(source, inputLanguage);
 
     process.stdout.write(JSON.stringify(result));
 } catch (error) {
     process.stdout.write(JSON.stringify({
-        language: "JavaScript",
+        language: inputLanguage,
         classes: [],
         functions: [],
         interfaces: [],

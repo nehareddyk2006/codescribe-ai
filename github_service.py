@@ -1,6 +1,7 @@
 import base64
 import httpx
 import os
+import re
 from dotenv import load_dotenv
 # Load environment variables from .env
 load_dotenv()
@@ -24,17 +25,18 @@ github_client = httpx.Client(
 # --------------------------------------------------
 
 ALLOWED_EXTENSIONS = {
-    ".py", ".js", ".jsx", ".ts", ".tsx",
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
     ".html", ".css", ".scss",
     ".java", ".go", ".rs", ".c", ".cpp",
-    ".h", ".cs", ".php", ".rb", ".sh",
+    ".h", ".cs", ".php", ".rb", ".sh", ".vue", ".svelte",
     ".sql"
 }
 
 CODE_EXTENSIONS = {
     ".py", ".js", ".jsx", ".ts", ".tsx",
     ".java", ".go", ".rs", ".c", ".cpp",
-    ".h", ".cs", ".php", ".rb"
+    ".h", ".cs", ".php", ".rb", ".mjs", ".cjs",
+    ".html", ".css", ".scss", ".vue", ".svelte"
 }
 
 IGNORED_DIRECTORIES = {
@@ -49,7 +51,14 @@ IGNORED_DIRECTORIES = {
     "dist",
     "build",
     "coverage",
-    ".next"
+    ".next",
+    ".cache",
+    ".turbo",
+    "target",
+    "vendor",
+    "third_party",
+    "third-party",
+    "out"
 }
 
 IMPORTANT_FILENAMES = {
@@ -67,8 +76,40 @@ IMPORTANT_FILENAMES = {
     "Dockerfile",
     "docker-compose.yml",
     "Makefile",
-    "tsconfig.json"
+    "tsconfig.json",
+    "setup.py",
+    "setup.cfg",
+    "composer.json",
+    "Gemfile",
+    "mix.exs",
+    "pubspec.yaml",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "Package.swift"
 }
+
+MANIFEST_FILENAMES = {
+    "package.json",
+    "requirements.txt",
+    "pyproject.toml",
+    "Pipfile",
+    "Cargo.toml",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "composer.json",
+    "Gemfile",
+    "mix.exs",
+    "pubspec.yaml",
+    "setup.py",
+    "setup.cfg",
+    "Package.swift",
+    "Directory.Build.props",
+    "Directory.Packages.props"
+}
+MANIFEST_FILENAMES_LOWER = {name.lower() for name in MANIFEST_FILENAMES}
 
 CONFIG_FILE_PREFIXES = (
     ".eslintrc",
@@ -87,13 +128,152 @@ TEST_DIRECTORIES = {
     "example", "examples",
     "benchmark", "benchmarks"
 }
-CORE_PACKAGES = {
-    "react",
-    "react-dom",
-    "react-reconciler",
-    "scheduler",
-    "shared"
+
+PREFERRED_SOURCE_DIRECTORIES = {
+    "src", "app", "pages", "components", "routes",
+    "api", "lib", "backend", "server", "cmd", "internal"
 }
+
+ENTRYPOINT_FILENAMES = {
+    "main.py", "app.py", "manage.py", "wsgi.py", "asgi.py",
+    "main.go", "main.rs", "program.cs",
+    "index.js", "index.jsx", "index.ts", "index.tsx",
+    "main.js", "main.jsx", "main.ts", "main.tsx",
+    "server.js", "server.jsx", "server.ts", "server.tsx",
+    "application.java", "main.java", "index.php", "config.ru"
+}
+
+
+def is_manifest_file(path: str) -> bool:
+    """Return whether a path names a supported dependency/project manifest."""
+    filename = path.replace("\\", "/").rsplit("/", 1)[-1]
+    lowered = filename.lower()
+    return (
+        lowered in MANIFEST_FILENAMES_LOWER
+        or (
+            lowered.startswith("requirements")
+            and lowered.endswith((".txt", ".in"))
+        )
+        or lowered.endswith((".csproj", ".fsproj", ".vbproj"))
+    )
+
+
+def _is_test_path(path_parts, filename):
+    lowered_filename = filename.lower()
+    return (
+        any(part.lower() in TEST_DIRECTORIES for part in path_parts)
+        or any("testing" in part.lower() for part in path_parts)
+        or ".test." in lowered_filename
+        or ".spec." in lowered_filename
+        or lowered_filename.startswith("test_")
+        or lowered_filename.endswith((".snap", ".snapshot"))
+    )
+
+
+def _is_generated_path(path_parts, filename):
+    generated_directories = {
+        "generated", "__generated__", "gen", "fixtures",
+        "__fixtures__", "snapshots", "__snapshots__"
+    }
+    lowered_filename = filename.lower()
+    return (
+        any(part.lower() in generated_directories for part in path_parts)
+        or ".generated." in lowered_filename
+        or lowered_filename.endswith((".min.js", ".min.css"))
+    )
+
+
+def _normalize_project_slug(value):
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def file_priority(file, project_name=None):
+    """Sort manifests and useful implementation files ahead of noise."""
+    path = file["path"].replace("\\", "/")
+    path_parts = path.split("/")
+    filename = path_parts[-1]
+    lowered_parts = [part.lower() for part in path_parts]
+    lowered_filename = filename.lower()
+    extension = "." + lowered_filename.rsplit(".", 1)[-1] if "." in lowered_filename else ""
+    project_slug = _normalize_project_slug(project_name) if project_name else ""
+    package_slug = (
+        _normalize_project_slug(lowered_parts[1])
+        if len(lowered_parts) > 1 and lowered_parts[0] == "packages"
+        else ""
+    )
+    is_exact_project_package = (
+        bool(project_slug)
+        and len(lowered_parts) > 1
+        and lowered_parts[0] == "packages"
+        and package_slug == project_slug
+    )
+    is_related_project_package = (
+        bool(project_slug)
+        and len(lowered_parts) > 1
+        and lowered_parts[0] == "packages"
+        and package_slug.startswith(project_slug + "-")
+    )
+
+    is_manifest = is_manifest_file(path)
+    is_tooling_config = filename.startswith(CONFIG_FILE_PREFIXES)
+    is_config = (
+        is_tooling_config
+        or lowered_filename in {
+            "dockerfile", "docker-compose.yml", "tsconfig.json",
+            "makefile", "readme.md", "contributing.md", "architecture.md"
+        }
+        or (filename in IMPORTANT_FILENAMES and not is_manifest)
+    )
+    is_test = _is_test_path(lowered_parts, filename)
+    is_generated = _is_generated_path(lowered_parts, filename)
+    is_script = "scripts" in lowered_parts or lowered_filename.endswith((".sh", ".bat", ".ps1"))
+    is_type_definition = (
+        "flow-typed" in lowered_parts
+        or lowered_filename.endswith(".d.ts")
+    )
+    is_source = extension in CODE_EXTENSIONS
+    has_preferred_directory = any(
+        part in PREFERRED_SOURCE_DIRECTORIES for part in lowered_parts
+    )
+    is_root_entrypoint = (
+        len(path_parts) == 1 and lowered_filename in ENTRYPOINT_FILENAMES
+    )
+    is_project_package_source = (
+        len(lowered_parts) > 2
+        and (is_exact_project_package or is_related_project_package)
+        and any(part in {"src", "lib"} for part in lowered_parts[2:])
+    )
+
+    if is_manifest and not is_test and not is_generated:
+        category = 0 if len(path_parts) == 1 else 8
+    elif (
+        is_source
+        and not is_test
+        and not is_generated
+        and not is_config
+        and not is_type_definition
+        and not is_script
+    ):
+        if is_project_package_source and is_exact_project_package:
+            category = 1
+        elif is_project_package_source:
+            category = 2
+        elif has_preferred_directory or is_root_entrypoint:
+            category = 3
+        else:
+            category = 4
+    elif is_config:
+        category = 5
+    elif is_script:
+        category = 6
+    elif is_test or is_generated or is_type_definition:
+        category = 7
+    elif filename in IMPORTANT_FILENAMES:
+        category = 8
+    else:
+        category = 9
+
+    return (category, path.count("/"), path)
 
 # --------------------------------------------------
 # 1. FETCH REPOSITORY METADATA
@@ -146,14 +326,14 @@ def get_repository_tree(owner: str, repo: str, branch: str = "main"):
 
         path = item["path"]
         filename = path.split("/")[-1]
-        folders = path.split("/")[:-1]
+        folders = [folder.lower() for folder in path.split("/")[:-1]]
 
         # Ignore unnecessary directories
         if any(folder in IGNORED_DIRECTORIES for folder in folders):
             continue
 
-        # Keep important project files
-        if filename in IMPORTANT_FILENAMES:
+        # Keep manifests even when they do not have a source-code extension.
+        if is_manifest_file(path) or filename in IMPORTANT_FILENAMES:
             filtered_files.append({
                 "path": path,
                 "sha": item["sha"],
@@ -209,119 +389,67 @@ def get_multiple_file_contents(
     owner: str,
     repo: str,
     files: list,
-    max_files: int = 100,
+    max_files: int = 20,
     max_file_size: int = 100_000
 ):
     retrieved_files = []
-
-    configuration_files = {
-        "package.json",
-        "requirements.txt",
-        "pyproject.toml",
-        "Pipfile",
-        "Cargo.toml",
-        "go.mod",
-        "pom.xml",
-        "build.gradle",
-        "Dockerfile",
-        "docker-compose.yml",
-        "tsconfig.json",
-    }
-
-    entrypoint_files = {
-        "main.py",
-        "app.py",
-        "index.js",
-        "index.ts",
-        "server.js",
-        "server.ts",
-    }
-
-    
-    def file_priority(file):
-        path = file["path"]
-        filename = path.split("/")[-1]
-        path_parts = path.lower().split("/")
-        extension = "." + filename.split(".")[-1] if "." in filename else ""
-
-        is_root_file = len(path_parts) == 1
-
-        # Detect project and tooling configuration files separately
-        is_tooling_config = filename.startswith(CONFIG_FILE_PREFIXES)
-        is_config = filename in configuration_files and not is_tooling_config
-
-        # Detect tests and fixtures
-        is_test = (
-            any(part in TEST_DIRECTORIES for part in path_parts)
-            or any("testing" in part for part in path_parts)
-            or ".test." in filename.lower()
-            or ".spec." in filename.lower()
-            or filename.lower().startswith("test_")
+    retrieval_limit = min(max(max_files, 0), 20)
+    sorted_files = sorted(files, key=lambda file: file_priority(file, repo))
+    root_manifests = [
+        file for file in sorted_files
+        if is_manifest_file(file["path"]) and "/" not in file["path"]
+    ]
+    nested_manifests = [
+        file for file in sorted_files
+        if (
+            is_manifest_file(file["path"])
+            and "/" in file["path"]
+            and not _is_test_path(
+                file["path"].lower().split("/")[:-1],
+                file["path"].rsplit("/", 1)[-1],
+            )
+            and not _is_generated_path(
+                file["path"].lower().split("/")[:-1],
+                file["path"].rsplit("/", 1)[-1],
+            )
         )
+    ]
+    project_slug = _normalize_project_slug(repo)
 
-        # Detect scripts
-        is_script = "scripts" in path_parts
-        is_core_package = (
-            len(path_parts) > 2
-            and path_parts[0] == "packages"
-            and path_parts[1] in CORE_PACKAGES
+    def nested_manifest_priority(file):
+        parts = file["path"].lower().split("/")
+        package_slug = (
+            _normalize_project_slug(parts[1])
+            if len(parts) > 1 and parts[0] == "packages"
+            else ""
         )
-        is_core_implementation = (
-            is_core_package
-            and any(part in {"src", "lib"} for part in path_parts)
-        )
-        is_type_definition = (
-            "flow-typed" in path_parts
-            or filename.endswith(".d.ts")
-        )
-
-        if is_root_file and is_config:
-            category = 0
-        elif is_root_file and filename in entrypoint_files:
-            category = 1
-        elif (
-            is_core_implementation
-            and extension in CODE_EXTENSIONS
-            and not is_test
-            and not is_config
-        ):
-            category = 2
-        elif (
-            is_core_package
-            and extension in CODE_EXTENSIONS
-            and not is_test
-            and not is_config
-        ):
-            category = 3
-        elif (
-            extension in CODE_EXTENSIONS
-            and not is_test
-            and not is_config
-            and not is_script
-            and not is_type_definition
-        ):
-            category = 4
-        elif filename in entrypoint_files and not is_test:
-            category = 5
-        elif is_config or is_tooling_config:
-            category = 6
-        elif filename in IMPORTANT_FILENAMES:
-            category = 7
-        elif is_script:
-            category = 8
-        elif is_test or is_type_definition:
-            category = 9
+        if package_slug == project_slug:
+            rank = 0
+        elif package_slug.startswith(project_slug + "-") and project_slug:
+            rank = 1
+        elif any(part in PREFERRED_SOURCE_DIRECTORIES for part in parts[:-1]):
+            rank = 2
         else:
-            category = 10
+            rank = 3
+        return (rank, file["path"].count("/"), file["path"])
 
-        return (category, path.count("/"), path)
+    nested_manifests.sort(key=nested_manifest_priority)
 
-    # Sort files according to priority
-    sorted_files = sorted(files, key=file_priority)
+    # Reserve a small portion of the 20-file budget for workspace manifests,
+    # without letting monorepo package manifests crowd out implementation code.
+    manifest_slots = min(6, retrieval_limit)
+    selected_manifests = root_manifests[:retrieval_limit]
+    nested_slots = max(0, manifest_slots - len(selected_manifests))
+    selected_manifests.extend(nested_manifests[:nested_slots])
+    selected_paths = {file["path"] for file in selected_manifests}
+    ordered_files = selected_manifests + [
+        file for file in sorted_files if file["path"] not in selected_paths
+    ]
 
-    # Retrieve files within our limits
-    for file in sorted_files[:max_files]:
-
+    # Continue past oversized files so they do not reduce the useful file count.
+    for file in ordered_files:
+        if len(retrieved_files) >= retrieval_limit:
+            break
         if file["size"] > max_file_size:
             continue
 

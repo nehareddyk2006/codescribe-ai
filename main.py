@@ -1,9 +1,10 @@
 
 import httpx
+from code_analyzer import analyze_repository_files
 from repository_analyzer import analyze_repository_structure
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, HttpUrl, field_validator
-
+from architecture_detector import detect_architecture
 from github_service import (
     get_repository_info,
     get_repository_tree,
@@ -86,7 +87,9 @@ def analyze_repository(request: RepositoryRequest):
             max_files=20
         )
         # 4. Analyze the retrieved source code
+        file_analysis = analyze_repository_files(retrieved_files)
         code_structure = analyze_repository_structure(retrieved_files)
+        architecture = detect_architecture(retrieved_files)
 
         # 5. Return repository analysis
         return {
@@ -97,6 +100,10 @@ def analyze_repository(request: RepositoryRequest):
                 "filtered_files": tree_data["filtered_count"],
                 "retrieved_files": len(retrieved_files),
                 "tree_truncated": tree_data["truncated"],
+                "source_files_analyzed": file_analysis["total_files_analyzed"],
+                "languages": file_analysis["languages"],
+                "dependencies": file_analysis["dependencies"],
+                "source_files": file_analysis["source_files"],
                 "files": [
                     {
                         "path": file["path"],
@@ -105,6 +112,7 @@ def analyze_repository(request: RepositoryRequest):
                     for file in retrieved_files
                 ]
             },
+            "architecture": architecture,
             "code_structure": code_structure
         }
 
