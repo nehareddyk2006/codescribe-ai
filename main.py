@@ -10,7 +10,8 @@ from github_service import (
     get_repository_tree,
     get_multiple_file_contents
 )
-
+from fastapi import Response
+from report_generator import create_report
 app = FastAPI(
     title="CodeScribe AI",
     description="An AI-powered codebase documentation assistant",
@@ -139,4 +140,22 @@ def analyze_repository(request: RepositoryRequest):
         raise HTTPException(
             status_code=503,
             detail="Unable to connect to GitHub. Try again later."
+        )
+
+
+@app.post("/generate-report")
+def generate_repository_report(analysis: dict):
+    try:
+        pdf_bytes = create_report(analysis)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="codescribe-report.pdf"'
+            }
+        )
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Report generation failed: {str(error)}"
         )
