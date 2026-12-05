@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://codescribe-ai-kzo6.onrender.com/:path*"
+    }
+  ]
+}
