@@ -7,6 +7,8 @@ import {
   askRepository,
   downloadReport,
   downloadReadme,
+  acceptDocumentationUpdate,
+  rejectDocumentationUpdate,
 } from './services/api'
 function MarkdownContent({ children }) {
   return (
@@ -39,6 +41,9 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [asking, setAsking] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [reviewAction, setReviewAction] = useState('')
+  const [reviewMessage, setReviewMessage] = useState('')
+  const [reviewError, setReviewError] = useState('')
 
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState([])
@@ -66,6 +71,8 @@ function App() {
     try {
       setLoading(true)
       setError('')
+      setReviewMessage('')
+      setReviewError('')
       setAnalysis(null)
       setMessages([])
       setActiveTab('overview')
@@ -114,6 +121,70 @@ function App() {
       setError(err.message || 'Unable to answer your question.')
     } finally {
       setAsking(false)
+    }
+  }
+
+  async function handleAcceptUpdate() {
+    const repositoryName = analysis?.repository?.full_name
+    const proposedDocumentation = analysis?.proposed_documentation
+
+    if (!repositoryName || !proposedDocumentation) return
+
+    try {
+      setReviewAction('accept')
+      setReviewError('')
+      setReviewMessage('')
+
+      await acceptDocumentationUpdate(repositoryName)
+
+      setAnalysis((current) => ({
+        ...current,
+        documentation: proposedDocumentation,
+        proposed_documentation: null,
+        change_report: null,
+        change_detection: {
+          ...current.change_detection,
+          changes_detected: false,
+          status: 'accepted',
+        },
+      }))
+
+      setReviewMessage('Documentation update accepted successfully.')
+    } catch (err) {
+      setReviewError(err.message || 'Could not accept the documentation update.')
+    } finally {
+      setReviewAction('')
+    }
+  }
+
+  async function handleRejectUpdate() {
+    const repositoryName = analysis?.repository?.full_name
+
+    if (!repositoryName || !analysis?.proposed_documentation) return
+
+    try {
+      setReviewAction('reject')
+      setReviewError('')
+      setReviewMessage('')
+
+      await rejectDocumentationUpdate(repositoryName)
+
+      setAnalysis((current) => ({
+        ...current,
+        proposed_documentation: null,
+        change_report: null,
+        change_detection: {
+          ...current.change_detection,
+          changes_detected: false,
+          status: 'rejected',
+        },
+      }))
+
+      setReviewMessage('Documentation proposal rejected. Your accepted README remains unchanged.')
+    } catch (err) {
+      setReviewError(err.message || 'Could not reject the documentation update.')
+    } finally {
+      setReviewAction('')
     }
   }
 
@@ -458,6 +529,83 @@ function App() {
                     </button>
                   </div>
                 </div>
+
+                {analysis.proposed_documentation && (
+                  <section className="change-review">
+                    <div className="change-review-header">
+                      <div>
+                        <p className="eyebrow">REPOSITORY CHANGE DETECTED</p>
+                        <h3>Documentation update available</h3>
+                        <p>
+                          {analysis.change_detection?.total_commits ?? 0} new commit(s)
+                          detected. Review the impact before updating your README.
+                        </p>
+                      </div>
+                      <span className="review-status">Review required</span>
+                    </div>
+
+                    <div className="change-review-files">
+                      <h4>Changed files</h4>
+
+                      {(analysis.change_detection?.changed_files || []).length > 0 ? (
+                        <div className="changed-file-list">
+                          {analysis.change_detection.changed_files.map((file) => (
+                            <div className="changed-file" key={file.filename}>
+                              <span className="changed-file-name">{file.filename}</span>
+                              <span className="changed-file-stats">
+                                {file.status} · +{file.additions} / -{file.deletions}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="muted-text">No changed-file details were returned.</p>
+                      )}
+                    </div>
+
+                    {analysis.change_report && (
+                      <div className="change-impact-report">
+                        <h4>AI impact assessment</h4>
+                        <MarkdownContent>{analysis.change_report}</MarkdownContent>
+                      </div>
+                    )}
+
+                    <details className="proposed-readme">
+                      <summary>Preview proposed README</summary>
+                      <article className="readme-document">
+                        <MarkdownContent>
+                          {analysis.proposed_documentation}
+                        </MarkdownContent>
+                      </article>
+                    </details>
+
+                    {reviewError && (
+                      <p className="review-error">{reviewError}</p>
+                    )}
+
+                    <div className="review-actions">
+                      <button
+                        className="review-reject"
+                        onClick={handleRejectUpdate}
+                        disabled={Boolean(reviewAction)}
+                      >
+                        {reviewAction === 'reject' ? 'Rejecting...' : 'Reject update'}
+                      </button>
+
+                      <button
+                        className="review-accept"
+                        onClick={handleAcceptUpdate}
+                        disabled={Boolean(reviewAction)}
+                      >
+                        {reviewAction === 'accept' ? 'Accepting...' : 'Accept update'}
+                      </button>
+                    </div>
+                  </section>
+                )}
+
+                {reviewMessage && (
+                  <p className="review-success">{reviewMessage}</p>
+                )}
 
                 <article className="readme-document">
                   <MarkdownContent>

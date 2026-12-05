@@ -1,3 +1,4 @@
+
 async function handleResponse(response) {
   if (!response.ok) {
     let message = 'Something went wrong'
@@ -47,6 +48,28 @@ export async function askRepository(analysisId, question) {
       analysis_id: analysisId,
       question,
     }),
+  })
+
+  await handleResponse(response)
+  return response.json()
+}
+
+export async function acceptDocumentationUpdate(repository) {
+  const response = await fetch('/api/accept-update', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository }),
+  })
+
+  await handleResponse(response)
+  return response.json()
+}
+
+export async function rejectDocumentationUpdate(repository) {
+  const response = await fetch('/api/reject-update', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository }),
   })
 
   await handleResponse(response)
