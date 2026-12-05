@@ -5,3 +5,4 @@ python-dotenv
 tree-sitter-language-pack
 reportlab
 google-genai==3.7.0
+psycopg[binary]>=3.2,<4
