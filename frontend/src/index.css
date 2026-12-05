@@ -1,7 +1,5 @@
-/* Import the Inter font */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
-/* Design system */
 :root {
   font-family: 'Inter', sans-serif;
   color: #ededed;
@@ -13,14 +11,13 @@
 
   --bg-primary: #101010;
   --bg-sidebar: #141414;
-  --bg-card: #171717;
+  --bg-card: #181818;
   --border: #292929;
   --text-primary: #ededed;
   --text-secondary: #929292;
   --accent: #c5f467;
 }
 
-/* Reset browser defaults */
 * {
   margin: 0;
   padding: 0;
@@ -39,6 +36,11 @@ input {
 
 button {
   cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 a {

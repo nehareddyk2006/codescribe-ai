@@ -466,3 +466,75 @@ def get_multiple_file_contents(
             print(f"Could not retrieve {file['path']}: {error}")
 
     return retrieved_files
+
+def get_branch_head_commit(owner: str, repo: str, branch: str):
+    """Get the latest commit on a repository branch."""
+
+    url = (
+        f"https://api.github.com/repos/{owner}/{repo}"
+        f"/commits/{branch}"
+    )
+
+    response = github_client.get(url)
+    response.raise_for_status()
+
+    data = response.json()
+
+    return {
+        "sha": data["sha"],
+        "message": data["commit"]["message"],
+        "url": data["html_url"],
+        "date": data["commit"]["committer"]["date"]
+    }
+
+
+def compare_repository_commits(
+    owner: str,
+    repo: str,
+    base_sha: str,
+    head_sha: str
+):
+    """Compare two commits using GitHub's compare API."""
+
+    url = (
+        f"https://api.github.com/repos/{owner}/{repo}"
+        f"/compare/{base_sha}...{head_sha}"
+    )
+
+    response = github_client.get(
+        url,
+        params={"per_page": 100}
+    )
+    response.raise_for_status()
+
+    data = response.json()
+
+    changed_files = []
+
+    for file in data.get("files", []):
+        changed_files.append({
+            "filename": file["filename"],
+            "status": file["status"],
+            "additions": file["additions"],
+            "deletions": file["deletions"],
+            "changes": file["changes"],
+            "patch": file.get("patch", "")[:4000]
+        })
+
+    commits = [
+        {
+            "sha": commit["sha"],
+            "message": commit["commit"]["message"],
+            "url": commit["html_url"]
+        }
+        for commit in data.get("commits", [])
+    ]
+
+    return {
+        "status": data["status"],
+        "ahead_by": data["ahead_by"],
+        "behind_by": data["behind_by"],
+        "total_commits": data["total_commits"],
+        "commits": commits,
+        "files": changed_files
+    }
